@@ -1,0 +1,4 @@
+mss>=10.0.0
+Pillow>=10.0.0
+pytesseract>=0.3.13
+pyinstaller>=6.0.0

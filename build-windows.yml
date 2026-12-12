@@ -1,0 +1,87 @@
+name: Build and test Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Tesseract OCR
+        shell: pwsh
+        run: |
+          choco install tesseract --yes --no-progress
+          $candidateRoots = @(
+            'C:\Program Files\Tesseract-OCR',
+            'C:\Program Files (x86)\Tesseract-OCR'
+          )
+          $exe = $null
+          foreach ($root in $candidateRoots) {
+            $candidate = Join-Path $root 'tesseract.exe'
+            if (Test-Path $candidate) { $exe = $candidate; break }
+          }
+          if (!$exe) {
+            $found = Get-ChildItem 'C:\Program Files' -Filter tesseract.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($found) { $exe = $found.FullName }
+          }
+          if (!$exe) { throw 'Tesseract executable not found after installation.' }
+          $tessRoot = Split-Path $exe -Parent
+          $tessdata = Join-Path $tessRoot 'tessdata'
+          $trained = Join-Path $tessdata 'eng.traineddata'
+          if (!(Test-Path $trained)) { throw "Missing English traineddata: $trained" }
+          if ((Get-Item $trained).Length -lt 100000) { throw 'eng.traineddata is too small/corrupt.' }
+          "TESS_ROOT=$tessRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "TESSDATA_DIR=$tessdata" | Out-File -FilePath $env:GITHUB_ENV -Append
+          & $exe --list-langs --tessdata-dir $tessdata
+          if ($LASTEXITCODE -ne 0) { throw 'Installed Tesseract cannot list languages.' }
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Build bundled OCR smoke-test EXE
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean --onefile --console `
+            --name 'OCR_Bundle_Smoke_Test' `
+            --collect-all pytesseract `
+            --add-data "$env:TESS_ROOT;Tesseract-OCR" `
+            ocr_bundle_smoke_test.py
+          if (!(Test-Path 'dist\OCR_Bundle_Smoke_Test.exe')) { throw 'Smoke-test EXE was not created.' }
+
+      - name: Run OCR test inside the packaged EXE (required)
+        shell: pwsh
+        run: |
+          & 'dist\OCR_Bundle_Smoke_Test.exe'
+          if ($LASTEXITCODE -ne 0) { throw "Bundled OCR self-test failed with exit code $LASTEXITCODE. Do not publish the app EXE." }
+
+      - name: Build final one-file Windows app
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed `
+            --name 'KO_Farm_Loot_V1' `
+            --collect-all pytesseract `
+            --add-data "$env:TESS_ROOT;Tesseract-OCR" `
+            KO_Farm_Loot_V1.py
+          if (!(Test-Path 'dist\KO_Farm_Loot_V1.exe')) { throw 'Application EXE was not created.' }
+
+      - name: Upload tested EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KO-Farm-Loot-V1-Windows-TESTED
+          path: dist/KO_Farm_Loot_V1.exe
+          if-no-files-found: error
