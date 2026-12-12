@@ -18,7 +18,7 @@ if not trained.is_file() or trained.stat().st_size < 100000:
 os.environ['PATH'] = str(root) + os.pathsep + os.environ.get('PATH', '')
 os.environ['TESSDATA_PREFIX'] = str(data)
 pytesseract.pytesseract.tesseract_cmd = str(exe)
-config = f'--oem 3 --psm 6 --tessdata-dir "{data}"'
+config = '--oem 3 --psm 6'
 langs = pytesseract.get_languages(config=config)
 if 'eng' not in langs:
     raise SystemExit(f'ENG_LANGUAGE_NOT_LOADED: {langs}')

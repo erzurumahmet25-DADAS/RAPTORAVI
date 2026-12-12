@@ -25,7 +25,8 @@ DB_PATH = BASE / 'farm.db'
 SHOT_DIR = BASE / 'Screenshots'
 
 # OCR setup: packaged builds use a private Tesseract + tessdata folder.
-# Pass --tessdata-dir explicitly and set TESSDATA_PREFIX for Tesseract 5.
+# pytesseract parses config differently on Windows. Pass the tessdata path
+# through the environment; quoting it in config creates a literal trailing quote.
 OCR_CONFIG = '--oem 3 --psm 6'
 if getattr(sys, 'frozen', False):
     bundle = Path(getattr(sys, '_MEIPASS'))
@@ -41,7 +42,6 @@ if getattr(sys, 'frozen', False):
     os.environ['PATH'] = str(tess_root) + os.pathsep + os.environ.get('PATH', '')
     os.environ['TESSDATA_PREFIX'] = str(tessdata)
     pytesseract.pytesseract.tesseract_cmd = str(tess)
-    OCR_CONFIG += f' --tessdata-dir "{tessdata}"'
     # Validate language loading immediately, before opening the UI.
     try:
         import subprocess
