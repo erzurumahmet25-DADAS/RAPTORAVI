@@ -65,6 +65,14 @@ def norm(s):
     return re.sub(r'[^a-z0-9]+', '', s)
 
 
+def find_tracked_item(line, items):
+    """Match active item names anywhere in a newly displayed chat line."""
+    cleaned = norm(line)
+    # Prefer a specific variant (e.g. Raptor +1) over its shorter base name.
+    matches = [item for item in items if norm(item) and norm(item) in cleaned]
+    return max(matches, key=lambda item: len(norm(item)), default=None)
+
+
 class Store:
     def __init__(self):
         BASE.mkdir(parents=True, exist_ok=True); SHOT_DIR.mkdir(parents=True, exist_ok=True)
@@ -308,7 +316,9 @@ class App:
                     txt=txt.strip()
                     try: conf=float(data['conf'][i])
                     except (ValueError,TypeError): conf=-1
-                    if not txt or conf<35: continue
+                    # A low-confidence word may still contain the tracked name;
+                    # OCR Testi uses the same unfiltered Tesseract output.
+                    if not txt or conf<0: continue
                     key=(data['block_num'][i],data['par_num'][i],data['line_num'][i])
                     grouped.setdefault(key,[]).append((txt,int(data['left'][i]),int(data['top'][i]),int(data['width'][i]),int(data['height'][i])))
                 rows=[]
@@ -335,19 +345,15 @@ class App:
                 self.q.put(('error',str(e))); self.running=False; break
             time.sleep(self.scan_interval)
     def handle_line(self,im,line,box):
-        low=line.casefold()
         cm=re.search(r'\bpicked\s+up\s+([\d,\.]+)\s+coins?\b',line,re.I)
         if cm:
             amount=int(re.sub(r'[^0-9]','',cm.group(1)) or 0)
             if amount>0: self.q.put(('coin',amount,line))
             return
-        gm=re.match(r'^\s*(.+?)\s+got\s+(.+?)\s*$',line,re.I)
-        if not gm:return
-        player,item_text=gm.group(1).strip(),gm.group(2).strip()
-        match=None
-        for item in self.store.active_items():
-            if norm(item) in norm(item_text): match=item; break
+        match=find_tracked_item(line,self.store.active_items())
         if not match:return
+        gm=re.match(r'^\s*(.+?)\s+got\s+(.+?)\s*$',line,re.I)
+        player=gm.group(1).strip() if gm else None
         # Save full line plus vertical padding to avoid clipping glyphs/shadows.
         pad=16; crop=im.crop((max(0,box[0]-8),max(0,box[1]-pad),min(im.width,box[2]+8),min(im.height,box[3]+pad)))
         stamp=datetime.now().strftime('%Y%m%d_%H%M%S_%f'); path=SHOT_DIR/f'{stamp}_{re.sub("[^A-Za-z0-9_-]","_",match)[:30]}.png'; crop.save(path)
